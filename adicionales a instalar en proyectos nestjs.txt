@@ -1,0 +1,279 @@
+npm i class-validator class-transformer 
+
+	^ Se usa para las validaciones de los DTO,
+	se agrega los decoradores arriba de cada propiedad de la clase, por ejemplo 
+
+		@IsUrl()
+		@IsNotEmpty()
+
+	Adicionalmente se necesita agregar un elemento en el archivo main.ts para activarlo de forma global
+
+		app.useGlobalPipes(new ValidationPipe());
+
+	opcional: inicialmente se requiere una extencion para los dtos que se usan con la misma referencia con 
+
+		extends PartalType(ModeloOriginal);
+
+
+npm i --save @nestjs/axios axios
+	
+	^Se usa para hacer peticiones http
+	Se requere importar el HttpModule e inyectar el HttpService
+
+
+npm i @nestjs/config
+	^contiene un paquete para manejar las variables de entorno (dotenv)
+	Cabe resaltar que se deven crear los archivos .env
+	Se usa importando el el modulo principal el modulo
+		
+		ConfigModule.forRoot({ envFolePath:'.env', isGlobal:true })
+	
+	para usar las veriables de entorno en cualquier servicio se debe importar ConfigService
+
+	Se inyecta en el constructor
+		constructor(private configService: ConfigService)
+	despues se pueden llamar de la siguiente manera:
+		const variable= this.configService.get('variable_a_llamar');
+
+	Si se requiere tener varios ambientes, se crean cada una de los diferentes archivos .env,
+	posteriormente se crea un archivo (puede ser .ts) el cual contenga los diferentes entornos:
+		enviroments.ts
+			export const enviroments = {
+    				dev: '.env',
+    				stage: '.stage.env',
+    				prod: '.prod.env',
+			};
+	para finalizar, en la configuraciuon del modulo principal, se debe modificar lo siguiente:
+		import { enviroments } from "./enviroments";
+
+
+		ConfigModule.forRoot({enviroments[process.env.NODE_ENV ?? 'dev'] || '.env', isGlobal:true , })
+
+	Por ultimo se puede tener tipado en la configuracion para no tener errores silenciocos, para elo se crea un archivo ts llamado config
+		config.ts
+			import { registerAs } from "@nestjs/config";
+
+			export default registerAs('config', () => {
+			    return {
+			        database: {
+			            name: process.env.DATABASE_NAME,
+			            port: process.env.DATABASE_PORT,
+			        },
+			        postgres: {
+			            database: process.env.POSTGRES_DB,
+			            user: process.env.POSTGRES_USER,
+				...
+			        },
+			        apiKey: process.env.API_KEY
+			    }
+			});
+
+	el siguiente paso es añadir lo que vamos a cargar en el modulo principal
+
+		ConfigModule.forRoot({enviroments[process.env.NODE_ENV ?? 'dev'] || '.env', load: [config], isGlobal:true , })
+
+	despues se modifica en donde se esten llamando las variables de entorno:
+	ya no se nececita ConfigService pero si el ConfigType
+	se inyecta en el constrictor con el deorador Inject()
+
+		import config from './config';
+
+		constructor( @Inject(config.KEY) private configType: ConfigType<typeof config>,) {}
+		
+		const variable= this.configService.variable_a_llamar;
+
+
+npm i --save joi
+	^Se usa para validar el tipo de dato en las variables de entorno y lanzar el mensaje de error apropiado
+
+	Para usarlo se agrega en el modulo principal 
+		ConfigModule.forRoot({
+
+			// ... configuracion anterior
+
+			validationSchema: Joi.object({
+        			API_KEY: Joi.number().required(),
+			        DATABASE_NAME: Joi.string().required(),
+			        DATABASE_PORT: Joi.number().required(),
+	
+        			POSTGRES_DB:Joi.string().required(),
+	        		POSTGRES_USER:Joi.string().required(),
+	        		POSTGRES_PASSWORD:Joi.string().required(),
+			        POSTGRES_PORT:Joi.number().required(),
+        			POSTGRES_HOST:Joi.string().required(),
+	      		})
+		})
+
+npm i --save @nestjs/swagger swagger-ui-express
+
+	^Se debe agregar lo siguiente en el main.ts
+		const config=new DocumentBuilder()
+			.setTitle('x1')
+		    	.setDescription('x2')
+			.setVersion('1.0')
+			.addTag('x3')
+			.build();
+		const document=SwaggerModule.createDocument(app,config);
+		SwaggerModule.setup('api',app,document)
+
+	adicionalmente, se adiciona en el archivo nest-cli.json
+		{
+		  /...otras configuraciones
+		  "compilerOptions": {
+		    /...otras configuraciones
+		    "plugins": ["@nestjs/swagger"]
+		  }
+		}
+	y para terminar, se requiere una configuracion especial para el mapeado de las 
+	entidades y dto que se va a mostrar en swagger
+
+	de esta manera ya estan documentadas todos los endpoint.
+
+
+npm i pg
+	^drives para tener una conexion directa con podtgres
+	
+	se puede quemar las credenciales de conexion e el modulo principal o global y despues llamarlo en un provider de la siguiente manera:
+
+	const client = new Client({
+	  user: 'root',
+	  host: 'localhost',
+	  database: 'my_db',
+	  password: '123456',
+	  port: 5432,
+	});	
+
+	client.connect();//revizar si se puede conectar de otro modo para que no quede siempre abierta la conexion a la bd
+	@Global()
+	@Module({
+	  providers: [
+	    ...
+	    {
+	      provide: 'PG',
+	      useValue: client, // 👈 provider as value
+	    },
+	  ],
+	  exports: ['API_KEY', 'PG'], // 👈 add in exports
+	})
+	export class DatabaseModule {}
+
+	Se inyecta en el constructor del servicio:
+	constructor(
+	    @Inject('PG') private clientPg: Client, // 👈 inject PG
+	  ) {}
+	Se ejecuta la consulta
+	 getTasks() { // 👈 new method
+	    return new Promise((resolve, reject) => {
+	      this.clientPg.query('SELECT * FROM tasks', (err, res) => {
+	        if (err) {
+	          reject(err);
+	        }
+	        resolve(res.rows);
+ 	     });
+	    });
+	  }
+
+	Se puede usar con las variables de entorno:
+	@Global()
+	@Module({
+	  providers: [
+	    ...
+	    {
+	      provide: 'PG', 
+	      useFactory: (configService: ConfigType<typeof config>) => { // 👈 
+	        const { user, host, dbName, password, port } = configService.postgres;
+	        const client = new Client({
+	          user,
+	          host,
+	          database: dbName,
+	          password,
+	          port,
+	        });
+	        client.connect();
+	        return client;
+	      },
+	      inject: [config.KEY],
+	    },
+	  ],
+	  exports: ['API_KEY', 'PG'],
+	})
+	export class DatabaseModule {}
+
+npm i --save @nestjs/typeorm@7.1.5 typeorm@0.2.31
+	Orm que ayudara al mapeo objeto relacional de las entidades o tablas de la base de datos
+
+	siguiendo la linea del paso anterior, se realiza en el mismo archivo añadiendo lo siguente 
+		@Global()//ya esta
+		@Module({//ya esta
+		    imports: [
+		        TypeOrmModule.forRootAsync({
+		            inject:[],
+		            useFactory(configService: ConfigType<typeof config>) {
+		                const {
+		                    user,
+		                    host,
+		                    database,
+		                    password,
+		                    port
+		                } = configService.postgres;
+	
+		                return {
+		                    type:'postgres',
+		                    host,
+		                    port,
+		                    username:user,
+		                    password,
+		                    database,
+		                    synchronize:true, //SINCRONIZA cualquier cambio a la base de datos
+		                    autoLoadEntities:true, //LAS ENTIDADES SEAN AUTOCARGADAS
+		                }
+		            },
+		        })
+	    ],
+
+	MIGRACIONES:
+		para hecer migraciones con TypeORM se deben agregar las siguientes variables de entorno adecuadas al proyecto
+
+		TYPEORM_CONNECTION = postgres
+		TYPEORM_HOST = localhost
+		TYPEORM_USERNAME = root
+		TYPEORM_PASSWORD = 123456
+		TYPEORM_DATABASE = my_db
+		TYPEORM_PORT = 5432
+		TYPEORM_SYNCHRONIZE = false
+		TYPEORM_LOGGING = true
+		TYPEORM_ENTITIES = src/**/*.entity.ts  #Exprecion regular para las variables de entorno que dice: dentro de src selecciones todos los archivos que terminen con .entity.ts
+
+		TYPEORM_MIGRATIONS = src/database/migrations/*.ts
+		TYPEORM_MIGRATIONS_DIR = src/database/migrations
+		TYPEORM_MIGRATIONS_TABLE_NAME = migrations
+		
+		Adicionalmente se configura el package.json en la seccion de scripts
+
+			"typeorm": "ts-node -r tsconfig-paths/register .node_modules/typeorm/cli.js",
+			"migrations:generate": "pnpm run typeorm -- migration:generate -n",
+    			"migrations:run": "pnpm run typeorm -- migration:run",
+			"migrations:show": "pnpm run typeorm -- migration:show",
+			"migrations:drop": "pnpm run typeorm -- migration:drop"
+		
+		para finalizar se quita el modo sincrono de la base de datos
+			@Global()
+			@Module({
+			    imports: [
+			        TypeOrmModule.forRootAsync({
+			            inject:[],
+			            useFactory(configService: ConfigType<typeof config>) {
+			                ...
+			            return {
+			                ...
+					synchronize:false,
+			              	 }
+      			      	   },
+		        	})
+			    ],
+                    synchronize:true,
+		y se ejecuta el comando en una terminal
+		
+			npm run migrations:generate --mensaje
+			npm run migrations:run 
+		
